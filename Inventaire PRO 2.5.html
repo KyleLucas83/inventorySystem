@@ -546,8 +546,13 @@ function downloadBlob(blob, filename) {
 function validateImport(parsed) {
     const records = Array.isArray(parsed) ? parsed : parsed && parsed.items;
     if (!Array.isArray(records)) throw new Error("Le fichier ne contient pas une liste d'articles valide.");
+    const seenIds = new Set();
     records.forEach((item, index) => {
         if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Article invalide à la ligne " + (index + 1) + ".");
+        if (item.id !== undefined) {
+            if (!Number.isSafeInteger(item.id) || item.id < 1 || seenIds.has(item.id)) throw new Error("Identifiant invalide ou dupliqué à la ligne " + (index + 1) + ".");
+            seenIds.add(item.id);
+        }
         ["nom", "categorie", "quantite", "storage", "commentaire"].forEach(key => {
             if (item[key] !== undefined && typeof item[key] !== "string" && typeof item[key] !== "number") throw new Error("Champ invalide : " + key + ".");
         });
@@ -561,12 +566,9 @@ function validateImport(parsed) {
 
 /* Replace inventory and image stores atomically so a failed import preserves old data. */
 async function importRecords(records, importedCategories) {
-    const transaction = db.transaction(["items", "images"], "readwrite");
-    const itemsStore = transaction.objectStore("items");
-    const imagesStore = transaction.objectStore("images");
-    itemsStore.clear();
-    imagesStore.clear();
-    records.forEach((source, index) => {
+    /* Decode and prepare every record before opening the write transaction.
+       A malformed image must never leave the existing inventory half-cleared. */
+    const prepared = records.map((source, index) => {
         const item = {
             nom: String(source.nom || ""),
             categorie: String(source.categorie || categories[0] || "Autre"),
@@ -574,14 +576,23 @@ async function importRecords(records, importedCategories) {
             storage: String(source.storage || ""),
             commentaire: String(source.commentaire || "")
         };
-        if (Number.isSafeInteger(source.id) && source.id > 0) item.id = source.id;
-        if (source.photo) {
-            const imageId = "import-" + index + "-" + Date.now();
-            const blob = dataUrlToBlob(source.photo);
-            imagesStore.put({ imageId, blob, mimeType: blob.type });
-            item.imageId = imageId;
-        }
-        itemsStore.put(item);
+        if (source.id !== undefined) item.id = source.id;
+        const image = source.photo ? {
+            imageId: "import-" + index + "-" + Date.now() + "-" + Math.random().toString(16).slice(2),
+            blob: dataUrlToBlob(source.photo)
+        } : null;
+        if (image) item.imageId = image.imageId;
+        return { item, image };
+    });
+
+    const transaction = db.transaction(["items", "images"], "readwrite");
+    const itemsStore = transaction.objectStore("items");
+    const imagesStore = transaction.objectStore("images");
+    itemsStore.clear();
+    imagesStore.clear();
+    prepared.forEach(entry => {
+        if (entry.image) imagesStore.put({ imageId: entry.image.imageId, blob: entry.image.blob, mimeType: entry.image.blob.type });
+        itemsStore.put(entry.item);
     });
     await new Promise((resolve, reject) => {
         transaction.oncomplete = resolve;
