@@ -1,1 +1,720 @@
-# Inventaire PRO 2.5 — Version complèteCopie ce fichier au complet dans un nouveau `.html`.```html<!DOCTYPE html><html lang="fr"><head><style>body:has(.guidance-banner) div.play-cta { display: none; }</style><style>#ageConfirm, #guidanceFooter { display: none !important; }</style><meta charset="UTF-8"><title>Inventaire PRO 2.5</title><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><style>body{    font-family:Segoe UI;    background:#f4f6f9;    margin:20px;}h1{    text-align:center;    position:sticky;    top:0;    background:#f4f6f9;    z-index:2000;    padding:10px 0;}.topbar{    position:sticky;    top:60px;    z-index:1500;    background:#f4f6f9;    display:flex;    gap:10px;    flex-wrap:wrap;    margin-bottom:10px;    padding-bottom:10px;    align-items:center;}.actionsRow{    width:100%;    display:flex;    gap:10px;    flex-wrap:wrap;}button{    background:#2c7be5;    color:white;    border:none;    padding:8px 12px;    border-radius:6px;    cursor:pointer;}button:hover{    background:#1a5fd1;}.search{    padding:6px;    width:250px;}.counter{    margin-left:auto;    font-weight:bold;}.switchWrap{    display:flex;    align-items:center;    gap:8px;}.switch{    position:relative;    width:54px;    height:28px;    background:#999;    border-radius:20px;    cursor:pointer;    transition:.2s;}.switch.active{    background:#28a745;}.switchKnob{    position:absolute;    width:22px;    height:22px;    border-radius:50%;    background:white;    top:3px;    left:3px;    transition:.2s;}.switch.active .switchKnob{    left:29px;}.badge{    padding:5px 10px;    border-radius:6px;    font-size:12px;    background:#28a745;    color:white;}.locked .badge{    background:#6c757d;}table{    width:100%;    border-collapse:collapse;    background:white;}th,td{    border:1px solid #ddd;    padding:6px;    text-align:center;    vertical-align:middle;}th{    background:#eef2f7;    cursor:pointer;    position:sticky;    top:120px;    z-index:1000;}select{border:none;background:none;}.editOnly{    transition:.2s;}.photoCell{    width:110px;}.photoBox{    width:80px;    height:80px;    overflow:hidden;    border-radius:8px;    margin:auto;    background:#eee;}.photoBox img{    width:100%;    height:100%;    object-fit:cover;}.photoBtns{    margin-top:4px;    display:flex;    justify-content:center;    gap:4px;}.photoBtn{    font-size:11px;    padding:3px 6px;}.commentCell{    white-space:pre-wrap;    word-break:break-word;    min-height:72px;    max-width:300px;    line-height:22px;}.selectedRow{    background:#cfe5ff !important;}#zoom{    position:fixed;    top:0;    left:0;    right:0;    bottom:0;    background:#000c;    display:none;    justify-content:center;    align-items:center;    z-index:9999;}#zoom img{    max-width:90%;    max-height:90%;}#exportMenu{    position:absolute;    background:white;    border:1px solid #ccc;    border-radius:6px;    padding:5px;    display:none;    flex-direction:column;    box-shadow:0 2px 6px #0003;    z-index:3000;}#exportMenu button{    background:#f0f0f0;    color:#333;    width:160px;    text-align:left;}#exportMenu button:hover{    background:#e2e2e2;}.locked .editOnly{    display:none !important;}@media print{    .editOnly,    .topbar,    #exportMenu{        display:none !important;    }}</style></head><body><h1>Inventaire</h1><div class="topbar"><input class="search" placeholder="Recherche..." oninput="searchTable(this.value)"><button onclick="openExportMenu(event)">📤 Export</button><button onclick="loadJSON()">📂 Load</button><div class="counter">Total : <span id="count">0</span></div><div class="switchWrap editOnly"><span>Edit</span><div id="editSwitch" class="switch active" onclick="toggleEdit()"><div class="switchKnob"></div></div></div><div class="actionsRow editOnly"><button onclick="addRow()">➕ Ajouter</button><button onclick="addCategory()">➕ Catégorie</button><button onclick="deleteSelected()">🗑 Supprimer sélection</button><button onclick="window.print()">🖨 Print</button></div></div><div id="exportMenu"><button onclick="saveJSON()">💾 Export JSON</button><button onclick="exportPDF()">📑 Export PDF</button><button onclick="exportCSV()">📄 Export CSV</button></div><table id="table" data-sort-order="asc"><thead><tr><th class="editOnly">✓</th><th>Photo ⬍</th><th onclick="sortTable(2)">Nom ⬍</th><th onclick="sortTable(3)">Categorie ⬍</th><th onclick="sortTable(4)">Quantite ⬍</th><th onclick="sortTable(5)">Storage ⬍</th><th onclick="sortTable(6)">Commentaire ⬍</th><th class="editOnly">Suppr</th></tr></thead><tbody></tbody></table><div id="zoom" onclick="this.style.display='none'"><img></div><input type="file" id="fileLoader" hidden><script>let db = nulllet selectedRows = new Set()let categories=["Electronique","Outils","Documents","Autre"]let savedCat = localStorage.getItem("categories")if(savedCat){    categories = JSON.parse(savedCat)}let request=indexedDB.open("inventoryDB",1)request.onupgradeneeded=e=>{    db=e.target.result    if(!db.objectStoreNames.contains("items")){        db.createObjectStore("items",{            keyPath:"id",            autoIncrement:true        })    }}request.onsuccess=e=>{    db=e.target.result    loadDB()}function compressImage(file,callback){    let img=new Image()    let reader=new FileReader()    reader.onload=e=>{        img.src=e.target.result    }    img.onload=()=>{        let canvas=document.createElement("canvas")        let ctx=canvas.getContext("2d")        const size = 300        canvas.width=size        canvas.height=size        const min=Math.min(img.width,img.height)        const sx=(img.width-min)/2        const sy=(img.height-min)/2        ctx.drawImage(            img,            sx,            sy,            min,            min,            0,            0,            size,            size        )        callback(canvas.toDataURL("image/jpeg",0.7))    }    reader.readAsDataURL(file)}function categorySelect(val=""){    let html="<select onchange='saveDB()'>"    categories.forEach(c=>{        html+=`<option ${c==val?"selected":""}>${c}</option>`    })    html+="</select>"    return html}function addCategory(){    let name=prompt("Nouvelle catégorie ?")    if(name){        categories.push(name)        localStorage.setItem(            "categories",            JSON.stringify(categories)        )        alert("Ajouté !")    }}function openExportMenu(event){    const menu=document.getElementById("exportMenu")    if(menu.style.display==="flex"){        menu.style.display="none"        return    }    const rect=event.target.getBoundingClientRect()    menu.style.left=rect.left+"px"    menu.style.top=(rect.bottom+5)+"px"    menu.style.display="flex"}let editMode=truefunction toggleEdit(){    editMode=!editMode    document.body.classList.toggle(        "locked",        !editMode    )    document.getElementById("editSwitch")        .classList.toggle("active",editMode)    document.querySelectorAll(        "[contenteditable]"    ).forEach(el=>{        el.setAttribute(            "contenteditable",            editMode        )    })    document.querySelectorAll("select")        .forEach(s=>{            s.disabled=!editMode        })}function addRow(data={}){    let row=document.querySelector("#table tbody")        .insertRow()    row.innerHTML=`<td class="editOnly"><input type="checkbox" class="rowCheck"></td><td class="photoCell"><div class="photoBox"></div><div class="photoBtns editOnly"><button class="photoBtn uploadBtn">Photo</button><button class="photoBtn replaceBtn">Modifier</button></div><input type="file" hidden></td><td contenteditable>${data.nom||""}</td><td>${categorySelect(data.categorie)}</td><td contenteditable>${data.quantite||""}</td><td contenteditable>${data.storage||""}</td><td contenteditable class="commentCell">${data.commentaire||""}</td><td class="delete editOnly">X</td>`    const input=row.querySelector("input[type=file]")    row.querySelector(".uploadBtn").onclick=()=>{        if(editMode) input.click()    }    row.querySelector(".replaceBtn").onclick=()=>{        if(editMode) input.click()    }    input.onchange=e=>{        const file=e.target.files[0]        if(!file) return        compressImage(file,base64=>{            setImage(row,base64)        })    }    row.querySelector(".delete").onclick=()=>{        if(confirm("Supprimer cet élément ?")){            row.remove()            saveDB()            updateCount()        }    }    row.querySelectorAll("[contenteditable]")        .forEach(c=>{            c.oninput=()=>{                if(c.classList.contains("commentCell")){                    if(c.innerText.length>150){                        c.innerText=                            c.innerText.substring(0,150)                    }                }                saveDB()            }        })    row.addEventListener("click",e=>{        if(!editMode) return        if(e.ctrlKey){            row.classList.toggle("selectedRow")            const check=row.querySelector(".rowCheck")            check.checked=!check.checked        }    })    if(data.photo){        setImage(row,data.photo)    }    updateCount()    saveDB()}function setImage(row,src){    const box=row.querySelector(".photoBox")    box.innerHTML=`<a href="${src}" target="_blank"><img src="${src}"></a>`    box.querySelector("img").onclick=e=>{        e.preventDefault()        zoom(src)    }    saveDB()}function zoom(src){    let z=document.getElementById("zoom")    z.style.display="flex"    z.querySelector("img").src=src}function collect(){    let rows=document.querySelectorAll(        "#table tbody tr"    )    let data=[]    rows.forEach(r=>{        let c=r.cells        data.push({            photo:r.querySelector("img")?.src||"",            nom:c[2].innerText,            categorie:c[3].querySelector("select").value,            quantite:c[4].innerText,            storage:c[5].innerText,            commentaire:c[6].innerText        })    })    return data}function saveDB(){    if(!db) return    let tx=db.transaction("items","readwrite")    let store=tx.objectStore("items")    store.clear()    collect().forEach(item=>store.add(item))}function loadDB(){    let tx=db.transaction("items","readonly")    let store=tx.objectStore("items")    let req=store.getAll()    req.onsuccess=()=>{        req.result.forEach(addRow)    }}function saveJSON(){    let now=new Date()    let stamp=        now.getFullYear()+"-"+        String(now.getMonth()+1).padStart(2,"0")+"-"+        String(now.getDate()).padStart(2,"0")+"_"+        String(now.getHours()).padStart(2,"0")+"-"+        String(now.getMinutes()).padStart(2,"0")    let blob=new Blob([        JSON.stringify(collect())    ])    let a=document.createElement("a")    a.href=URL.createObjectURL(blob)    a.download=`Inventories_${stamp}.json`    a.click()}function loadJSON(){    let input=document.getElementById("fileLoader")    input.click()    input.onchange=e=>{        let reader=new FileReader()        reader.onload=evt=>{            document.querySelector(                "#table tbody"            ).innerHTML=""            JSON.parse(evt.target.result)                .forEach(addRow)            saveDB()        }        reader.readAsText(            e.target.files[0]        )    }}function exportPDF(){    const {jsPDF}=window.jspdf    let doc=new jsPDF()    let y=10    doc.text("Inventaire",10,y)    y+=10    collect().forEach(i=>{        doc.text(            `${i.nom} | ${i.categorie} | Q:${i.quantite}`,            10,            y        )        y+=8    })    doc.save("inventaire.pdf")}function exportCSV(){    let data=collect()    let csv="Nom,Categorie,Quantite,Storage,Commentaire\n"    data.forEach(i=>{        csv+=`"${i.nom}","${i.categorie}","${i.quantite}","${i.storage}","${i.commentaire}"\n`    })    let blob=new Blob([csv],{        type:"text/csv"    })    let a=document.createElement("a")    a.href=URL.createObjectURL(blob)    a.download="inventaire.csv"    a.click()}function searchTable(v){    v=v.toLowerCase()    document.querySelectorAll(        "#table tbody tr"    ).forEach(r=>{        const category=            r.querySelector("select")?.value||""        const content=(            r.innerText+" "+category        ).toLowerCase()        r.style.display=            content.includes(v)            ? ""            : "none"    })}function sortTable(columnIndex){    const table=document.getElementById("table")    const tbody=table.querySelector("tbody")    const rows=Array.from(        tbody.querySelectorAll("tr")    )    const getCellValue=(row,index)=>{        const cell=row.cells[index]        if(!cell) return ""        if(index===3){            return cell.querySelector("select")?.value||""        }        return cell.innerText.trim()    }    const currentOrder=        table.getAttribute("data-sort-order")        === "asc"        ? "desc"        : "asc"    table.setAttribute(        "data-sort-order",        currentOrder    )    rows.sort((a,b)=>{        const A=getCellValue(a,columnIndex)        const B=getCellValue(b,columnIndex)        return currentOrder === "asc"            ? A.localeCompare(B)            : B.localeCompare(A)    })    tbody.innerHTML=""    rows.forEach(r=>tbody.appendChild(r))    saveDB()}function updateCount(){    document.getElementById("count")        .innerText=        document.querySelectorAll(            "#table tbody tr"        ).length}function deleteSelected(){    const rows=document.querySelectorAll(        ".rowCheck:checked"    )    if(rows.length===0) return    if(!confirm(        `Vous allez supprimer ${rows.length} element(s)`    )){        return    }    rows.forEach(check=>{        check.closest("tr").remove()    })    saveDB()    updateCount()}document.addEventListener("keydown",e=>{    if(e.key==="Delete"){        deleteSelected()    }})document.addEventListener("click",e=>{    const menu=document.getElementById("exportMenu")    if(        !menu.contains(e.target)        &&        e.target.innerText!=="📤 Export"    ){        menu.style.display="none"    }})</script></body></html>```
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventaire PRO 2.5</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{font-family:"Segoe UI",Arial,sans-serif;color:#202936;background:#f4f6f9}
+body{margin:20px}
+h1{text-align:center;position:sticky;top:0;background:#f4f6f9;z-index:20;padding:10px 0;margin:0}
+.topbar{position:sticky;top:60px;z-index:15;background:#f4f6f9;display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;align-items:center}
+.actionsRow{width:100%;display:flex;gap:10px;flex-wrap:wrap}
+button{background:#2c7be5;color:white;border:0;padding:8px 12px;border-radius:6px;cursor:pointer}
+button:hover{background:#1a5fd1}
+button:disabled{opacity:.55;cursor:wait}
+.search{padding:7px;width:250px;max-width:100%}
+.counter{margin-left:auto;font-weight:bold}
+.switchWrap{display:flex;align-items:center;gap:8px}
+.switch{position:relative;width:54px;height:28px;background:#999;border-radius:20px;cursor:pointer;transition:.2s}
+.switch.active{background:#28a745}
+.switchKnob{position:absolute;width:22px;height:22px;border-radius:50%;background:white;top:3px;left:3px;transition:.2s}
+.switch.active .switchKnob{left:29px}
+table{width:100%;border-collapse:collapse;background:white}
+th,td{border:1px solid #ddd;padding:6px;text-align:center;vertical-align:middle}
+th{background:#eef2f7;position:sticky;top:120px;z-index:10}
+th[data-sort]{cursor:pointer}
+select{max-width:100%;border:1px solid #ddd;background:white;padding:4px}
+.photoCell{width:110px}
+.photoBox{width:80px;height:80px;overflow:hidden;border-radius:8px;margin:auto;background:#eee;display:flex;align-items:center;justify-content:center}
+.photoBox img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}
+.photoBtns{margin-top:4px;display:flex;justify-content:center;gap:4px}
+.photoBtn{font-size:11px;padding:3px 6px}
+.commentCell{white-space:pre-wrap;overflow-wrap:anywhere;min-height:72px;max-width:300px;line-height:22px}
+.selectedRow{background:#cfe5ff!important}
+#zoom{position:fixed;inset:0;background:#000c;display:none;justify-content:center;align-items:center;z-index:99}
+#zoom img{max-width:90%;max-height:90%}
+#exportMenu{position:absolute;background:white;border:1px solid #ccc;border-radius:6px;padding:5px;display:none;flex-direction:column;box-shadow:0 2px 6px #0003;z-index:30}
+#exportMenu button{background:#f0f0f0;color:#333;width:160px;text-align:left}
+#exportMenu button:hover{background:#e2e2e2}
+.locked .editOnly{display:none!important}
+.status{width:100%;font-size:13px;color:#526174;min-height:18px}
+@media print{.editOnly,.topbar,#exportMenu{display:none!important}body{margin:0}th{position:static}}
+</style>
+</head>
+<body>
+<h1>Inventaire</h1>
+<div class="topbar">
+<input class="search" id="searchInput" placeholder="Recherche..." aria-label="Recherche">
+<button id="exportButton">📤 Export</button>
+<button id="loadButton">📂 Load</button>
+<div class="counter">Total : <span id="count">0</span></div>
+<div class="switchWrap editOnly"><span>Edit</span><div id="editSwitch" class="switch active" role="switch" aria-checked="true" tabindex="0"><div class="switchKnob"></div></div></div>
+<div class="actionsRow editOnly">
+<button id="addButton">➕ Ajouter</button>
+<button id="categoryButton">➕ Catégorie</button>
+<button id="deleteSelectedButton">🗑 Supprimer sélection</button>
+<button id="printButton">🖨 Print</button>
+</div>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+</div>
+<div id="exportMenu">
+<button id="jsonButton">💾 Export JSON</button>
+<button id="pdfButton">📑 Export PDF</button>
+<button id="csvButton">📄 Export CSV</button>
+</div>
+<table id="table" data-sort-order="asc">
+<thead><tr>
+<th class="editOnly">✓</th><th>Photo</th>
+<th data-sort="nom">Nom ⬍</th><th data-sort="categorie">Categorie ⬍</th>
+<th data-sort="quantite">Quantite ⬍</th><th data-sort="storage">Storage ⬍</th>
+<th data-sort="commentaire">Commentaire ⬍</th><th class="editOnly">Suppr</th>
+</tr></thead><tbody></tbody>
+</table>
+<div id="zoom" aria-label="Photo agrandie"><img alt="Photo agrandie"></div>
+<input type="file" id="fileLoader" accept=".json,application/json" hidden>
+<script>
+"use strict";
+
+/* Centralized application state keeps database access and UI state explicit. */
+let db = null;
+let editMode = true;
+let categories = ["Electronique","Outils","Documents","Autre"];
+const objectUrls = new Set();
+const tableBody = document.querySelector("#table tbody");
+const statusElement = document.getElementById("status");
+const fileLoader = document.getElementById("fileLoader");
+
+/* Report status without interrupting the user's workflow with repeated alerts. */
+function setStatus(message, isError = false) {
+    statusElement.textContent = message;
+    statusElement.style.color = isError ? "#b42318" : "#526174";
+}
+
+/* Open schema version 2, separating binary image Blobs from inventory records. */
+function openDatabase() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open("inventoryDB", 2);
+        request.onupgradeneeded = event => {
+            const database = event.target.result;
+            if (!database.objectStoreNames.contains("items")) {
+                database.createObjectStore("items", { keyPath: "id", autoIncrement: true });
+            }
+            if (!database.objectStoreNames.contains("images")) {
+                database.createObjectStore("images", { keyPath: "imageId" });
+            }
+        };
+        request.onsuccess = event => resolve(event.target.result);
+        request.onerror = () => reject(request.error || new Error("Impossible d'ouvrir la base de données."));
+        request.onblocked = () => setStatus("Fermez les autres onglets utilisant cette application pour terminer la mise à jour.", true);
+    });
+}
+
+/* Convert legacy data URLs locally; this migration does not make a network request. */
+function dataUrlToBlob(dataUrl) {
+    const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl);
+    if (!match) throw new Error("Format d'image historique non reconnu.");
+    const mimeType = match[1] || "application/octet-stream";
+    const payload = match[3];
+    if (match[2]) {
+        const binary = atob(payload);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+        return new Blob([bytes], { type: mimeType });
+    }
+    return new Blob([decodeURIComponent(payload)], { type: mimeType });
+}
+
+/* Move images embedded in version-1 records into the new images object store. */
+function migrateLegacyImages() {
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["items", "images"], "readwrite");
+        const items = transaction.objectStore("items");
+        const images = transaction.objectStore("images");
+        const cursorRequest = items.openCursor();
+        cursorRequest.onsuccess = event => {
+            const cursor = event.target.result;
+            if (!cursor) return;
+            const record = cursor.value;
+            if (typeof record.photo === "string" && record.photo.startsWith("data:")) {
+                try {
+                    const imageId = "legacy-" + record.id;
+                    images.put({ imageId, blob: dataUrlToBlob(record.photo), mimeType: dataUrlToBlob(record.photo).type });
+                    record.imageId = imageId;
+                    delete record.photo;
+                    cursor.update(record);
+                } catch (error) {
+                    console.error("Image migration failed for record", record.id, error);
+                }
+            }
+            cursor.continue();
+        };
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error || new Error("Échec de migration des images."));
+        transaction.onabort = () => reject(transaction.error || new Error("Migration annulée."));
+    });
+}
+
+/* Run the one-time upgrade before rendering records, then initialize the interface. */
+async function initialize() {
+    try {
+        db = await openDatabase();
+        await migrateLegacyImages();
+        const savedCategories = localStorage.getItem("categories");
+        if (savedCategories) {
+            try {
+                const parsed = JSON.parse(savedCategories);
+                if (Array.isArray(parsed) && parsed.every(value => typeof value === "string")) categories = parsed;
+            } catch (error) {
+                console.warn("Stored categories could not be read.", error);
+            }
+        }
+        await loadDB();
+        setStatus("Données locales prêtes.");
+    } catch (error) {
+        console.error(error);
+        setStatus("Erreur de base de données : " + error.message, true);
+    }
+}
+
+/* Compress and crop the selected photo into a Blob instead of a Base64 string. */
+function compressImage(file) {
+    return new Promise((resolve, reject) => {
+        if (!file.type.startsWith("image/")) {
+            reject(new Error("Veuillez sélectionner un fichier image."));
+            return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Impossible de lire cette image."));
+        reader.onload = () => {
+            const image = new Image();
+            image.onerror = () => reject(new Error("Le fichier image est illisible."));
+            image.onload = () => {
+                const canvas = document.createElement("canvas");
+                const context = canvas.getContext("2d");
+                const size = 300;
+                canvas.width = size;
+                canvas.height = size;
+                const cropSize = Math.min(image.width, image.height);
+                const sourceX = (image.width - cropSize) / 2;
+                const sourceY = (image.height - cropSize) / 2;
+                context.drawImage(image, sourceX, sourceY, cropSize, cropSize, 0, 0, size, size);
+                canvas.toBlob(blob => {
+                    if (blob) resolve(blob);
+                    else reject(new Error("La compression de l'image a échoué."));
+                }, "image/jpeg", 0.7);
+            };
+            image.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+/* Create and track a temporary display URL; the original Blob remains in IndexedDB. */
+function displayImage(row, blob) {
+    const box = row.querySelector(".photoBox");
+    box.replaceChildren();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    objectUrls.add(url);
+    const image = document.createElement("img");
+    image.alt = "Photo de l'article";
+    image.src = url;
+    image.addEventListener("click", () => zoom(url));
+    box.append(image);
+}
+
+/* Read one image by key so records can render without embedding image bytes. */
+function getImage(imageId) {
+    if (!imageId) return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+        const request = db.transaction("images", "readonly").objectStore("images").get(imageId);
+        request.onsuccess = () => resolve(request.result ? request.result.blob : null);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+/* Build category controls with DOM APIs so category text is never interpreted as HTML. */
+function buildCategorySelect(value) {
+    const select = document.createElement("select");
+    select.className = "categorySelect";
+    select.disabled = !editMode;
+    categories.forEach(category => {
+        const option = document.createElement("option");
+        option.value = category;
+        option.textContent = category;
+        option.selected = category === value;
+        select.append(option);
+    });
+    select.addEventListener("change", event => persistRow(event.target.closest("tr")));
+    return select;
+}
+
+/* Read editable values from a row and keep the stable IndexedDB key. */
+function readRow(row) {
+    const cells = row.cells;
+    return {
+        id: row.dataset.id ? Number(row.dataset.id) : undefined,
+        imageId: row.dataset.imageId || "",
+        nom: cells[2].textContent,
+        categorie: cells[3].querySelector("select").value,
+        quantite: cells[4].textContent,
+        storage: cells[5].textContent,
+        commentaire: cells[6].textContent
+    };
+}
+
+/* Save only the changed inventory record; do not clear and rebuild the whole store. */
+function persistRow(row) {
+    if (!db || !row) return Promise.resolve();
+    const record = readRow(row);
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction("items", "readwrite");
+        const request = transaction.objectStore("items").put(record);
+        request.onsuccess = () => {
+            if (!record.id) {
+                row.dataset.id = request.result;
+                row.dataset.id = String(request.result);
+            }
+        };
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error || new Error("Échec de l'enregistrement."));
+    }).catch(error => {
+        console.error(error);
+        setStatus("Erreur d'enregistrement : " + error.message, true);
+    });
+}
+
+/* Persist an image Blob separately and update only the associated item's image reference. */
+async function saveRowImage(row, blob) {
+    const imageId = row.dataset.imageId || (crypto.randomUUID ? crypto.randomUUID() : "img-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+    await new Promise((resolve, reject) => {
+        const transaction = db.transaction("images", "readwrite");
+        transaction.objectStore("images").put({ imageId, blob, mimeType: blob.type });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error || new Error("Échec de l'enregistrement de la photo."));
+    });
+    row.dataset.imageId = imageId;
+    displayImage(row, blob);
+    await persistRow(row);
+}
+
+/* Add one inventory row using safe DOM construction and attach its event handlers. */
+function addRow(data = {}) {
+    const row = document.createElement("tr");
+    if (data.id !== undefined && data.id !== null) row.dataset.id = String(data.id);
+    if (data.imageId) row.dataset.imageId = data.imageId;
+
+    const checkCell = row.insertCell();
+    checkCell.className = "editOnly";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "rowCheck";
+    checkCell.append(checkbox);
+
+    const photoCell = row.insertCell();
+    photoCell.className = "photoCell";
+    const photoBox = document.createElement("div");
+    photoBox.className = "photoBox";
+    photoCell.append(photoBox);
+    const photoButtons = document.createElement("div");
+    photoButtons.className = "photoBtns editOnly";
+    const uploadButton = document.createElement("button");
+    uploadButton.className = "photoBtn";
+    uploadButton.textContent = data.imageId ? "Modifier" : "Photo";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/*";
+    fileInput.hidden = true;
+    uploadButton.addEventListener("click", () => { if (editMode) fileInput.click(); });
+    fileInput.addEventListener("change", async event => {
+        const file = event.target.files[0];
+        if (!file) return;
+        try {
+            const blob = await compressImage(file);
+            await saveRowImage(row, blob);
+            uploadButton.textContent = "Modifier";
+            setStatus("Photo enregistrée.");
+        } catch (error) {
+            setStatus(error.message, true);
+        } finally {
+            fileInput.value = "";
+        }
+    });
+    photoButtons.append(uploadButton);
+    photoCell.append(photoButtons, fileInput);
+
+    const nameCell = row.insertCell();
+    nameCell.contentEditable = String(editMode);
+    nameCell.textContent = data.nom || "";
+    const categoryCell = row.insertCell();
+    categoryCell.append(buildCategorySelect(data.categorie || categories[0] || ""));
+    const quantityCell = row.insertCell();
+    quantityCell.contentEditable = String(editMode);
+    quantityCell.textContent = data.quantite || "";
+    const storageCell = row.insertCell();
+    storageCell.contentEditable = String(editMode);
+    storageCell.textContent = data.storage || "";
+    const commentCell = row.insertCell();
+    commentCell.contentEditable = String(editMode);
+    commentCell.className = "commentCell";
+    commentCell.textContent = data.commentaire || "";
+    [nameCell, quantityCell, storageCell, commentCell].forEach(cell => {
+        cell.addEventListener("input", () => {
+            if (cell === commentCell && cell.textContent.length > 150) {
+                cell.textContent = cell.textContent.slice(0, 150);
+            }
+            persistRow(row);
+        });
+    });
+
+    const deleteCell = row.insertCell();
+    deleteCell.className = "delete editOnly";
+    const deleteButton = document.createElement("button");
+    deleteButton.textContent = "X";
+    deleteButton.setAttribute("aria-label", "Supprimer cet article");
+    deleteButton.addEventListener("click", async () => {
+        if (!confirm("Supprimer cet élément ?")) return;
+        await deleteRow(row);
+    });
+    deleteCell.append(deleteButton);
+
+    row.addEventListener("click", event => {
+        if (!editMode || !event.ctrlKey || event.target.closest("button, input, select")) return;
+        checkbox.checked = !checkbox.checked;
+        row.classList.toggle("selectedRow", checkbox.checked);
+    });
+    checkbox.addEventListener("change", () => row.classList.toggle("selectedRow", checkbox.checked));
+    tableBody.append(row);
+    if (data.photo && !data.imageId) {
+        try {
+            saveRowImage(row, dataUrlToBlob(data.photo));
+        } catch (error) {
+            console.warn("Could not import legacy photo.", error);
+        }
+    } else if (data.imageId) {
+        getImage(data.imageId).then(blob => displayImage(row, blob)).catch(console.error);
+    }
+    updateCount();
+    if (data.id === undefined || data.id === null) persistRow(row);
+    return row;
+}
+
+/* Delete a record and its now-unreferenced image in one IndexedDB transaction. */
+async function deleteRow(row) {
+    const id = Number(row.dataset.id);
+    const imageId = row.dataset.imageId;
+    const transaction = db.transaction(["items", "images"], "readwrite");
+    if (Number.isFinite(id)) transaction.objectStore("items").delete(id);
+    if (imageId) transaction.objectStore("images").delete(imageId);
+    await new Promise((resolve, reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+    });
+    row.remove();
+    updateCount();
+}
+
+/* Load all records once and render them without triggering writes during initialization. */
+function loadDB() {
+    return new Promise((resolve, reject) => {
+        const request = db.transaction("items", "readonly").objectStore("items").getAll();
+        request.onsuccess = () => {
+            tableBody.replaceChildren();
+            request.result.forEach(record => addRow(record));
+            updateCount();
+            resolve();
+        };
+        request.onerror = () => reject(request.error);
+    });
+}
+
+/* Update the visible row count after insertions, deletions, and imports. */
+function updateCount() {
+    document.getElementById("count").textContent = tableBody.rows.length;
+}
+
+/* Change edit mode consistently for all editable fields and controls. */
+function toggleEdit() {
+    editMode = !editMode;
+    document.body.classList.toggle("locked", !editMode);
+    const toggle = document.getElementById("editSwitch");
+    toggle.classList.toggle("active", editMode);
+    toggle.setAttribute("aria-checked", String(editMode));
+    document.querySelectorAll("[contenteditable]").forEach(element => element.contentEditable = String(editMode));
+    document.querySelectorAll(".categorySelect").forEach(select => select.disabled = !editMode);
+}
+
+/* Add a category while retaining the existing local category preference. */
+function addCategory() {
+    const name = prompt("Nouvelle catégorie ?");
+    if (!name || !name.trim()) return;
+    const cleanName = name.trim();
+    if (categories.includes(cleanName)) {
+        alert("Cette catégorie existe déjà.");
+        return;
+    }
+    categories.push(cleanName);
+    localStorage.setItem("categories", JSON.stringify(categories));
+    tableBody.querySelectorAll("tr").forEach(row => {
+        const select = row.querySelector("select");
+        const current = select.value;
+        select.replaceChildren();
+        categories.forEach(category => {
+            const option = document.createElement("option");
+            option.value = category;
+            option.textContent = category;
+            option.selected = category === current;
+            select.append(option);
+        });
+    });
+    setStatus("Catégorie ajoutée.");
+}
+
+/* Position the export menu relative to its trigger and close it on outside clicks. */
+function openExportMenu(event) {
+    const menu = document.getElementById("exportMenu");
+    if (menu.style.display === "flex") {
+        menu.style.display = "none";
+        return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    menu.style.left = rect.left + window.scrollX + "px";
+    menu.style.top = rect.bottom + window.scrollY + 5 + "px";
+    menu.style.display = "flex";
+}
+
+/* Convert a stored Blob to a data URL only for legacy-compatible JSON backup export. */
+function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+    });
+}
+
+/* Build a portable JSON backup; image encoding occurs only during explicit export. */
+async function saveJSON() {
+    try {
+        const records = await new Promise((resolve, reject) => {
+            const request = db.transaction("items", "readonly").objectStore("items").getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        const exportItems = [];
+        for (const record of records) {
+            const item = { ...record, photo: "" };
+            if (record.imageId) {
+                const blob = await getImage(record.imageId);
+                if (blob) item.photo = await blobToDataUrl(blob);
+            }
+            delete item.imageId;
+            exportItems.push(item);
+        }
+        downloadBlob(new Blob([JSON.stringify({ format: "inventaire-json", version: 2, categories, items: exportItems }, null, 2)], { type: "application/json" }), "Inventaires_" + timestamp() + ".json");
+        setStatus("Sauvegarde JSON créée.");
+    } catch (error) {
+        setStatus("Export impossible : " + error.message, true);
+    }
+}
+
+/* Generate a consistent timestamp for exported filenames. */
+function timestamp() {
+    const now = new Date();
+    return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0") + "_" + String(now.getHours()).padStart(2, "0") + "-" + String(now.getMinutes()).padStart(2, "0");
+}
+
+/* Trigger a browser download and release the temporary URL after the click. */
+function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* Validate the complete JSON structure before replacing any existing inventory data. */
+function validateImport(parsed) {
+    const records = Array.isArray(parsed) ? parsed : parsed && parsed.items;
+    if (!Array.isArray(records)) throw new Error("Le fichier ne contient pas une liste d'articles valide.");
+    records.forEach((item, index) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Article invalide à la ligne " + (index + 1) + ".");
+        ["nom", "categorie", "quantite", "storage", "commentaire"].forEach(key => {
+            if (item[key] !== undefined && typeof item[key] !== "string" && typeof item[key] !== "number") throw new Error("Champ invalide : " + key + ".");
+        });
+        if (item.photo && (typeof item.photo !== "string" || !item.photo.startsWith("data:image/"))) throw new Error("Format de photo invalide à la ligne " + (index + 1) + ".");
+    });
+    if (!Array.isArray(parsed) && parsed.categories !== undefined && (!Array.isArray(parsed.categories) || !parsed.categories.every(value => typeof value === "string"))) {
+        throw new Error("La liste des catégories est invalide.");
+    }
+    return records;
+}
+
+/* Replace inventory and image stores atomically so a failed import preserves old data. */
+async function importRecords(records, importedCategories) {
+    const transaction = db.transaction(["items", "images"], "readwrite");
+    const itemsStore = transaction.objectStore("items");
+    const imagesStore = transaction.objectStore("images");
+    itemsStore.clear();
+    imagesStore.clear();
+    records.forEach((source, index) => {
+        const item = {
+            nom: String(source.nom || ""),
+            categorie: String(source.categorie || categories[0] || "Autre"),
+            quantite: String(source.quantite || ""),
+            storage: String(source.storage || ""),
+            commentaire: String(source.commentaire || "")
+        };
+        if (Number.isSafeInteger(source.id) && source.id > 0) item.id = source.id;
+        if (source.photo) {
+            const imageId = "import-" + index + "-" + Date.now();
+            const blob = dataUrlToBlob(source.photo);
+            imagesStore.put({ imageId, blob, mimeType: blob.type });
+            item.imageId = imageId;
+        }
+        itemsStore.put(item);
+    });
+    await new Promise((resolve, reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error || new Error("Échec de l'import."));
+        transaction.onabort = () => reject(transaction.error || new Error("Import annulé."));
+    });
+    if (importedCategories) {
+        categories = importedCategories;
+        localStorage.setItem("categories", JSON.stringify(categories));
+    }
+    await loadDB();
+}
+
+/* Ask for a backup file, validate it first, then replace the local inventory on confirmation. */
+function loadJSON() {
+    fileLoader.value = "";
+    fileLoader.click();
+}
+fileLoader.addEventListener("change", async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+        const parsed = JSON.parse(await file.text());
+        const records = validateImport(parsed);
+        if (!confirm("Remplacer l'inventaire actuel par " + records.length + " article(s) ?")) return;
+        await importRecords(records, Array.isArray(parsed) ? null : parsed.categories);
+        setStatus("Import terminé : " + records.length + " article(s).");
+    } catch (error) {
+        console.error(error);
+        setStatus("Import refusé : " + error.message, true);
+    }
+});
+
+/* Export CSV with correct escaping for commas, quotes, and line breaks. */
+function exportCSV() {
+    const headers = ["Nom", "Categorie", "Quantite", "Storage", "Commentaire"];
+    const rows = Array.from(tableBody.rows, row => {
+        const item = readRow(row);
+        return [item.nom, item.categorie, item.quantite, item.storage, item.commentaire];
+    });
+    const escapeField = value => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+    const csv = [headers, ...rows].map(row => row.map(escapeField).join(",")).join("\r\n");
+    downloadBlob(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }), "inventaire.csv");
+}
+
+/* Produce a paginated text PDF when the optional jsPDF library is available. */
+function exportPDF() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+        setStatus("Export PDF indisponible : la bibliothèque jsPDF n'est pas chargée.", true);
+        return;
+    }
+    const doc = new window.jspdf.jsPDF();
+    let y = 15;
+    doc.text("Inventaire", 10, y);
+    y += 10;
+    Array.from(tableBody.rows).forEach(row => {
+        const item = readRow(row);
+        const lines = doc.splitTextToSize(item.nom + " | " + item.categorie + " | Q:" + item.quantite + " | " + item.storage, 185);
+        if (y + lines.length * 7 > 285) {
+            doc.addPage();
+            y = 15;
+        }
+        doc.text(lines, 10, y);
+        y += lines.length * 7 + 2;
+    });
+    doc.save("inventaire.pdf");
+}
+
+/* Filter rows using visible text and category values without rebuilding the table. */
+function searchTable(value) {
+    const query = value.toLocaleLowerCase();
+    Array.from(tableBody.rows).forEach(row => {
+        const content = (row.textContent + " " + row.querySelector("select").value).toLocaleLowerCase();
+        row.style.display = content.includes(query) ? "" : "none";
+    });
+}
+
+/* Sort by the selected field while preserving the actual row elements and their handlers. */
+function sortTable(field) {
+    const rows = Array.from(tableBody.rows);
+    const order = document.getElementById("table").dataset.sortOrder === "asc" ? "desc" : "asc";
+    document.getElementById("table").dataset.sortOrder = order;
+    rows.sort((rowA, rowB) => {
+        const valueA = field === "categorie" ? rowA.querySelector("select").value : rowA.cells[({nom:2,quantite:4,storage:5,commentaire:6})[field]].textContent;
+        const valueB = field === "categorie" ? rowB.querySelector("select").value : rowB.cells[({nom:2,quantite:4,storage:5,commentaire:6})[field]].textContent;
+        return order === "asc" ? valueA.localeCompare(valueB, undefined, { numeric: true, sensitivity: "base" }) : valueB.localeCompare(valueA, undefined, { numeric: true, sensitivity: "base" });
+    });
+    rows.forEach(row => tableBody.append(row));
+}
+
+/* Show the selected image in the modal overlay. */
+function zoom(url) {
+    const overlay = document.getElementById("zoom");
+    overlay.style.display = "flex";
+    overlay.querySelector("img").src = url;
+}
+
+/* Release temporary image URLs when the document is closed. */
+window.addEventListener("beforeunload", () => objectUrls.forEach(url => URL.revokeObjectURL(url)));
+
+/* Connect interface actions once, keeping event wiring outside generated row markup. */
+document.getElementById("searchInput").addEventListener("input", event => searchTable(event.target.value));
+document.getElementById("exportButton").addEventListener("click", openExportMenu);
+document.getElementById("loadButton").addEventListener("click", loadJSON);
+document.getElementById("editSwitch").addEventListener("click", toggleEdit);
+document.getElementById("editSwitch").addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleEdit(); }
+});
+document.getElementById("addButton").addEventListener("click", () => addRow());
+document.getElementById("categoryButton").addEventListener("click", addCategory);
+document.getElementById("deleteSelectedButton").addEventListener("click", async () => {
+    const selected = Array.from(tableBody.querySelectorAll(".rowCheck:checked"));
+    if (!selected.length) return;
+    if (!confirm("Vous allez supprimer " + selected.length + " element(s)")) return;
+    for (const checkbox of selected) await deleteRow(checkbox.closest("tr"));
+});
+document.getElementById("printButton").addEventListener("click", () => window.print());
+document.getElementById("jsonButton").addEventListener("click", saveJSON);
+document.getElementById("pdfButton").addEventListener("click", exportPDF);
+document.getElementById("csvButton").addEventListener("click", exportCSV);
+document.querySelectorAll("th[data-sort]").forEach(header => header.addEventListener("click", () => sortTable(header.dataset.sort)));
+document.getElementById("zoom").addEventListener("click", event => {
+    if (event.target.id === "zoom") event.currentTarget.style.display = "none";
+});
+document.addEventListener("click", event => {
+    const menu = document.getElementById("exportMenu");
+    if (!menu.contains(event.target) && !event.target.closest("#exportButton")) menu.style.display = "none";
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape") document.getElementById("zoom").style.display = "none";
+    if (event.key === "Delete" && editMode && !["INPUT","TEXTAREA"].includes(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
+        const selected = Array.from(tableBody.querySelectorAll(".rowCheck:checked"));
+        if (selected.length) document.getElementById("deleteSelectedButton").click();
+    }
+});
+
+initialize();
+</script>
+</body>
+</html>
