@@ -140,7 +140,8 @@ function migrateLegacyImages() {
             if (typeof record.photo === "string" && record.photo.startsWith("data:")) {
                 try {
                     const imageId = "legacy-" + record.id;
-                    images.put({ imageId, blob: dataUrlToBlob(record.photo), mimeType: dataUrlToBlob(record.photo).type });
+                    const legacyBlob = dataUrlToBlob(record.photo);
+                    images.put({ imageId, blob: legacyBlob, mimeType: legacyBlob.type });
                     record.imageId = imageId;
                     delete record.photo;
                     cursor.update(record);
@@ -183,6 +184,10 @@ function compressImage(file) {
     return new Promise((resolve, reject) => {
         if (!file.type.startsWith("image/")) {
             reject(new Error("Veuillez sélectionner un fichier image."));
+            return;
+        }
+        if (file.size > 15 * 1024 * 1024) {
+            reject(new Error("L'image dépasse la limite de 15 Mo."));
             return;
         }
         const reader = new FileReader();
@@ -274,7 +279,6 @@ function persistRow(row) {
         const request = transaction.objectStore("items").put(record);
         request.onsuccess = () => {
             if (!record.id) {
-                row.dataset.id = request.result;
                 row.dataset.id = String(request.result);
             }
         };
