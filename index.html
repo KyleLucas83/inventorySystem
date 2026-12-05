@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Inventaire — hors ligne</title>
+  <style>
+    :root { font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: #17212b; background: #f3f5f8; --blue:#1769aa; --line:#d6dde5; --muted:#586878; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; }
+    h1 { margin: 0 0 16px; font-size: 1.65rem; }
+    button, input, select, textarea { font: inherit; }
+    button { border: 1px solid #b8c5d1; border-radius: 5px; background: white; color: #17212b; padding: 8px 12px; cursor: pointer; }
+    button:hover { background: #edf4fa; }
+    button.primary { color: white; border-color: var(--blue); background: var(--blue); }
+    button.danger { color: #9c2525; }
+    :focus-visible { outline: 3px solid #f0a000; outline-offset: 2px; }
+    .toolbar, .actions, .statusline { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+    .toolbar { position:sticky; top:0; z-index:2; padding:12px; margin:0 -12px 12px; background:#f3f5f8ed; border-bottom:1px solid var(--line); }
+    #search { width:280px; max-width:100%; }
+    input, select, textarea { border:1px solid #aebbc8; border-radius:4px; background:white; padding:7px 9px; }
+    .statusline { color:var(--muted); margin:8px 0 14px; min-height:24px; }
+    #status[data-kind="error"] { color:#a51d1d; }
+    #status[data-kind="success"] { color:#176c3a; }
+    .table-wrap { overflow:auto; background:white; border:1px solid var(--line); border-radius:6px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:8px; border-bottom:1px solid #e4e9ee; text-align:left; vertical-align:middle; }
+    th { position:sticky; top:57px; background:#eaf0f6; z-index:1; white-space:nowrap; }
+    th button { border:0; background:transparent; padding:2px; font-weight:700; }
+    td input, td select, td textarea { width:100%; min-width:90px; }
+    td.comment textarea { min-width:200px; min-height:42px; resize:vertical; }
+    td.photo { width:92px; min-width:92px; }
+    .thumb { width:72px; height:62px; display:block; object-fit:contain; background:#f0f2f4; border-radius:4px; cursor:zoom-in; }
+    .photo-actions { display:grid; gap:4px; margin-top:4px; }
+    .photo-actions button { padding:3px 5px; font-size:.82rem; }
+    .row-actions { white-space:nowrap; }
+    .row-actions button { padding:5px 8px; }
+    dialog { width:min(520px, 95vw); border:1px solid var(--line); border-radius:8px; box-shadow:0 12px 36px #0003; }
+    dialog::backdrop { background:#10203066; }
+    .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .form-grid label { display:grid; gap:5px; }
+    .form-grid label.wide { grid-column:1/-1; }
+    dialog menu { display:flex; justify-content:flex-end; gap:8px; padding:0; margin:18px 0 0; }
+    #viewer { position:fixed; inset:0; display:none; place-items:center; background:#000d; z-index:5; cursor:zoom-out; }
+    #viewer img { max-width:92vw; max-height:92vh; object-fit:contain; }
+    .hint { color:var(--muted); font-size:.9rem; }
+    @media print { body { padding:0; } .toolbar,.statusline,.edit-only,.photo-actions { display:none!important; } th { position:static; } }
+  </style>
+</head>
+<body>
+  <h1>Inventaire</h1>
+  <div class="toolbar" aria-label="Actions de l’inventaire">
+    <input id="search" type="search" placeholder="Rechercher…" aria-label="Rechercher dans l’inventaire">
+    <button id="add" class="primary edit-only">＋ Ajouter un article</button>
+    <button id="saveTarget" title="Choisir le fichier JSON à enregistrer automatiquement">Choisir le fichier de sauvegarde…</button>
+    <button id="import">Importer JSON…</button>
+    <button id="backup">Télécharger la sauvegarde sans photos</button>
+    <button id="csv">Exporter CSV</button>
+    <button id="print">Imprimer</button>
+    <span id="count" class="hint"></span>
+  </div>
+  <div class="statusline"><strong>État :</strong> <span id="status" role="status" aria-live="polite">Ouverture de la base locale…</span></div>
+  <p class="hint">Les données et les photos restent dans ce navigateur. Les photos sont stockées séparément dans IndexedDB, en binaire, et ne sont chargées qu’à l’affichage.</p>
+  <div class="table-wrap">
+    <table id="inventory">
+      <thead><tr>
+        <th class="edit-only">Sélection</th><th>Photo</th>
+        <th><button data-sort="name">Nom ↕</button></th><th><button data-sort="category">Catégorie ↕</button></th>
+        <th><button data-sort="quantity">Quantité ↕</button></th><th><button data-sort="storage">Rangement ↕</button></th>
+        <th>Commentaire</th><th class="edit-only">Actions</th>
+      </tr></thead><tbody id="rows"></tbody>
+    </table>
+  </div>
+  <input id="importFile" type="file" accept=".json,application/json" hidden>
+  <input id="photoFile" type="file" accept="image/*" hidden>
+  <dialog id="itemDialog">
+    <form id="itemForm" method="dialog">
+      <h2 id="dialogTitle">Ajouter un article</h2>
+      <div class="form-grid">
+        <label>Nom <input name="name" required maxlength="200"></label>
+        <label>Catégorie <input name="category" list="categories" maxlength="100"><datalist id="categories"></datalist></label>
+        <label>Quantité <input name="quantity" type="number" step="any" value="1"></label>
+        <label>Rangement <input name="storage" maxlength="200"></label>
+        <label class="wide">Commentaire <textarea name="comment" maxlength="1500" rows="4"></textarea></label>
+      </div>
+      <menu><button value="cancel">Annuler</button><button class="primary" value="save">Enregistrer</button></menu>
+    </form>
+  </dialog>
+  <div id="viewer" title="Cliquer pour fermer"><img alt="Photo agrandie"></div>
+<script>
+'use strict';
+/* Offline-first single-file app. No imports, CDN scripts, fetch, or server required. */
+(() => {
+  const DB_NAME = 'inventaire-local-v2';
+  const DB_VERSION = 1;
+  const LEGACY_DB = 'inventoryDB';
+  const $ = (selector, root=document) => root.querySelector(selector);
+  const rowsEl = $('#rows');
+  const statusEl = $('#status');
+  let db;
+  let items = [];
+  let query = '';
+  let sort = { key: 'name', direction: 1 };
+  let saveHandle = null;
+  let pendingPhotoItemId = null;
+  let dirty = false;
+  const previewUrls = new Set();
+  const categoriesFallback = ['Électronique', 'Outils', 'Documents', 'Autre'];
+
+  function status(message, kind='') { statusEl.textContent = message; statusEl.dataset.kind = kind; }
+  function request(req) { return new Promise((resolve,reject) => { req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error); }); }
+  function transactionDone(tx) { return new Promise((resolve,reject) => { tx.oncomplete=resolve; tx.onabort=tx.onerror=()=>reject(tx.error || new Error('Transaction annulée')); }); }
+  function openDatabase() {
+    return new Promise((resolve,reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains('items')) database.createObjectStore('items', {keyPath:'id'});
+        if (!database.objectStoreNames.contains('photos')) database.createObjectStore('photos', {keyPath:'id'});
+        if (!database.objectStoreNames.contains('settings')) database.createObjectStore('settings', {keyPath:'key'});
+      };
+      req.onsuccess=()=>resolve(req.result); req.onerror=()=>reject(req.error);
+    });
+  }
+  async function getAll(storeName) {
+    const tx=db.transaction(storeName,'readonly'); const result=await request(tx.objectStore(storeName).getAll()); await transactionDone(tx); return result;
+  }
+  async function put(storeName, value) {
+    const tx=db.transaction(storeName,'readwrite'); tx.objectStore(storeName).put(value); await transactionDone(tx);
+  }
+  async function deleteRecord(storeName, key) {
+    const tx=db.transaction(storeName,'readwrite'); tx.objectStore(storeName).delete(key); await transactionDone(tx);
+  }
+  async function loadItems() { items=await getAll('items'); render(); }
+  function normalizedItem(input={}) {
+    return {
+      id: input.id ?? crypto.randomUUID(),
+      name: String(input.name ?? input.nom ?? ''),
+      category: String(input.category ?? input.categorie ?? input.catégorie ?? ''),
+      quantity: input.quantity ?? input.quantite ?? input.quantité ?? '',
+      storage: String(input.storage ?? input.stockage ?? ''),
+      comment: String(input.comment ?? input.commentaire ?? ''),
+      photoId: input.photoId ?? null,
+      photoName: input.photoName ?? ''
+    };
+  }
+  function textCell(text, className='') { const td=document.createElement('td'); if(className) td.className=className; td.textContent=text ?? ''; return td; }
+  function makeInputCell(item, key, type='text') {
+    const td=document.createElement('td');
+    const input= type==='textarea' ? document.createElement('textarea') : document.createElement('input');
+    if (type !== 'textarea') input.type=type;
+    input.value=item[key] ?? ''; input.setAttribute('aria-label', `${key} — ${item.name || 'nouvel article'}`);
+    if (key==='comment') input.maxLength=1500;
+    input.addEventListener('change', async () => {
+      item[key] = type==='number' && input.value!=='' ? Number(input.value) : input.value;
+      await persistItem(item);
+    });
+    td.append(input); if(key==='comment') td.classList.add('comment'); return td;
+  }
+  async function addPhotoToCell(td, item) {
+    const box=document.createElement('div');
+    if(item.photoId) {
+      const photo=await request(db.transaction('photos','readonly').objectStore('photos').get(item.photoId));
+      if(photo?.blob) {
+        const url=URL.createObjectURL(photo.blob); previewUrls.add(url);
+        const img=document.createElement('img'); img.className='thumb'; img.alt=item.photoName || 'Photo de l’article'; img.src=url;
+        img.addEventListener('click',()=>showPhoto(photo.blob)); box.append(img);
+      } else { const missing=document.createElement('span'); missing.className='hint'; missing.textContent='Photo absente'; box.append(missing); }
+    }
+    const controls=document.createElement('div'); controls.className='photo-actions edit-only';
+    const choose=document.createElement('button'); choose.type='button'; choose.textContent=item.photoId?'Remplacer':'Ajouter photo';
+    choose.addEventListener('click',()=>{ pendingPhotoItemId=item.id; $('#photoFile').click(); }); controls.append(choose);
+    if(item.photoId) { const remove=document.createElement('button'); remove.type='button'; remove.textContent='Retirer'; remove.addEventListener('click',async()=>{ await deleteRecord('photos',item.photoId); item.photoId=null; item.photoName=''; await persistItem(item); }); controls.append(remove); }
+    td.append(box,controls);
+  }
+  async function render() {
+    rowsEl.replaceChildren();
+    const filtered=items.filter(item=>`${item.name} ${item.category} ${item.quantity} ${item.storage} ${item.comment}`.toLocaleLowerCase('fr').includes(query));
+    filtered.sort((a,b)=>String(a[sort.key]??'').localeCompare(String(b[sort.key]??''),'fr',{numeric:true,sensitivity:'base'})*sort.direction);
+    $('#count').textContent=`${filtered.length} / ${items.length} article(s)`;
+    for (const item of filtered) {
+      const tr=document.createElement('tr'); tr.dataset.id=item.id;
+      const selectTd=document.createElement('td'); selectTd.className='edit-only'; const checkbox=document.createElement('input'); checkbox.type='checkbox'; checkbox.setAttribute('aria-label',`Sélectionner ${item.name}`); selectTd.append(checkbox); tr.append(selectTd);
+      const photoTd=document.createElement('td'); photoTd.className='photo'; await addPhotoToCell(photoTd,item); tr.append(photoTd);
+      tr.append(makeInputCell(item,'name'),makeInputCell(item,'category'),makeInputCell(item,'quantity','number'),makeInputCell(item,'storage'),makeInputCell(item,'comment','textarea'));
+      const actionTd=document.createElement('td'); actionTd.className='edit-only row-actions'; const remove=document.createElement('button'); remove.type='button'; remove.className='danger'; remove.textContent='Supprimer'; remove.addEventListener('click',async()=>{ if(confirm(`Supprimer « ${item.name} » ?`)){ if(item.photoId) await deleteRecord('photos',item.photoId); await deleteRecord('items',item.id); items=items.filter(value=>value.id!==item.id); render(); await saveJson(); } }); actionTd.append(remove); tr.append(actionTd);
+      rowsEl.append(tr);
+    }
+  }
+  let saveTimer;
+  async function persistItem(item) {
+    try { await put('items',item); const index=items.findIndex(value=>value.id===item.id); if(index<0) items.push(item); else items[index]=item; dirty=true; render(); scheduleSave(); }
+    catch(error) { status(`Erreur d’enregistrement local : ${error.message}`,'error'); }
+  }
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer=setTimeout(()=>saveJson(),500); }
+  function exportData(withPhotoRefs=true) {
+    return { schemaVersion:2, exportedAt:new Date().toISOString(), items:items.map(item=>{
+      const record={id:item.id,name:item.name,category:item.category,quantity:item.quantity,storage:item.storage,comment:item.comment};
+      if(withPhotoRefs && item.photoId) { record.photoId=item.photoId; record.photoName=item.photoName || ''; }
+      return record;
+    }) };
+  }
+  async function saveJson() {
+    if(!dirty) return;
+    const data=JSON.stringify(exportData(true),null,2);
+    if(saveHandle) {
+      try {
+        let permission=await saveHandle.queryPermission({mode:'readwrite'});
+        if(permission!=='granted') permission=await saveHandle.requestPermission({mode:'readwrite'});
+        if(permission==='granted') { const writable=await saveHandle.createWritable(); await writable.write(data); await writable.close(); dirty=false; status(`Sauvegardé automatiquement dans ${saveHandle.name} — les photos restent dans ce navigateur.`,'success'); return; }
+        status('Autorisation de sauvegarde nécessaire : cliquez sur « Choisir le fichier de sauvegarde… ».','');
+      } catch(error) { status(`Sauvegarde automatique impossible : ${error.message}. Utilisez « Choisir le fichier de sauvegarde… ».`,'error'); }
+    } else status('Données enregistrées dans le navigateur. Choisissez un fichier JSON pour activer la sauvegarde automatique.','');
+  }
+  async function chooseSaveTarget() {
+    if(!('showSaveFilePicker' in window)) { downloadJson(); status('Ce navigateur ne permet pas la réécriture automatique. Le JSON a été téléchargé; choisissez un navigateur compatible ou exportez-le après vos modifications.',''); return; }
+    try {
+      saveHandle=await window.showSaveFilePicker({suggestedName:'Inventaire.json',types:[{description:'Fichier JSON',accept:{'application/json':['.json']}}]});
+      const tx=db.transaction('settings','readwrite'); tx.objectStore('settings').put({key:'saveHandle',value:saveHandle}); await transactionDone(tx);
+      dirty=true; await saveJson();
+    } catch(error) { if(error.name!=='AbortError') status(`Impossible de choisir le fichier : ${error.message}`,'error'); }
+  }
+  function download(name, content, type='application/json') {
+    const url=URL.createObjectURL(new Blob([content],{type})); const a=document.createElement('a'); a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  function downloadJson() { download('Inventaire.json',JSON.stringify(exportData(true),null,2)); dirty=false; }
+  function downloadBackup() {
+    const backup={...exportData(false), backupNote:'Sauvegarde des données texte uniquement; les photos ne sont pas incluses.'};
+    download('Inventaire-sans-photos.json',JSON.stringify(backup,null,2));
+  }
+  function csvEscape(value) { return `"${String(value??'').replaceAll('"','""')}"`; }
+  function downloadCsv() {
+    const lines=[['Nom','Catégorie','Quantité','Rangement','Commentaire'].map(csvEscape).join(';'),...items.map(item=>[item.name,item.category,item.quantity,item.storage,item.comment].map(csvEscape).join(';'))];
+    download('Inventaire.csv','\ufeff'+lines.join('\r\n'),'text/csv;charset=utf-8');
+  }
+  function dataUrlToBlob(value) {
+    const match=/^data:([^;,]+)?(;base64)?,(.*)$/s.exec(value); if(!match) return null;
+    const mime=match[1]||'application/octet-stream';
+    try { if(match[2]) { const binary=atob(match[3]); const bytes=new Uint8Array(binary.length); for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i); return new Blob([bytes],{type:mime}); } return new Blob([decodeURIComponent(match[3])],{type:mime}); } catch { return null; }
+  }
+  async function compressPhoto(file) {
+    const url=URL.createObjectURL(file);
+    try {
+      const image=new Image(); image.src=url; await image.decode();
+      const max=1400, scale=Math.min(1,max/Math.max(image.naturalWidth,image.naturalHeight));
+      const canvas=document.createElement('canvas'); canvas.width=Math.max(1,Math.round(image.naturalWidth*scale)); canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+      const context=canvas.getContext('2d'); context.drawImage(image,0,0,canvas.width,canvas.height);
+      const converted=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',0.82));
+      return converted || file;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function storePhoto(item, file, originalName=file.name) {
+    status('Optimisation et enregistrement de la photo…');
+    const blob=await compressPhoto(file); const photoId=crypto.randomUUID();
+    await put('photos',{id:photoId,blob,name:originalName,type:blob.type||file.type,updatedAt:new Date().toISOString()});
+    const oldPhotoId=item.photoId; item.photoId=photoId; item.photoName=originalName;
+    await put('items',item); if(oldPhotoId) await deleteRecord('photos',oldPhotoId);
+    items=items.map(value=>value.id===item.id?item:value); dirty=true; await render(); scheduleSave();
+    status(`Photo enregistrée séparément (${(blob.size/1024).toFixed(0)} Ko).`,'success');
+  }
+  async function showPhoto(blob) { const viewer=$('#viewer'), img=$('img',viewer); img.src=URL.createObjectURL(blob); viewer.style.display='grid'; }
+  $('#viewer').addEventListener('click',()=>{ const img=$('#viewer img'); URL.revokeObjectURL(img.src); img.removeAttribute('src'); $('#viewer').style.display='none'; });
+  function migrateInput(parsed) {
+    if(Array.isArray(parsed)) return parsed;
+    if(Array.isArray(parsed?.items)) return parsed.items;
+    if(Array.isArray(parsed?.inventory)) return parsed.inventory;
+    throw new Error('Format JSON non reconnu. Attendu : une liste d’articles ou un objet contenant « items ».');
+  }
+  async function importJson(file) {
+    const parsed=JSON.parse(await file.text()); const source=migrateInput(parsed); let imported=0, photosImported=0;
+    for(const raw of source) {
+      const item=normalizedItem(raw);
+      const legacyPhoto=raw.photo ?? raw.image ?? raw.photoData;
+      if(typeof legacyPhoto==='string' && legacyPhoto.startsWith('data:')) {
+        const blob=dataUrlToBlob(legacyPhoto);
+        if(blob) { const photoId=crypto.randomUUID(); await put('photos',{id:photoId,blob,name:raw.photoName||'photo-importee',type:blob.type}); item.photoId=photoId; item.photoName=raw.photoName||'photo-importee'; photosImported++; }
+      } else if(item.photoId) {
+        const exists=await request(db.transaction('photos','readonly').objectStore('photos').get(item.photoId));
+        if(!exists) { item.photoId=null; item.photoName=''; }
+      }
+      await put('items',item); imported++;
+    }
+    await loadItems(); dirty=true; await saveJson();
+    status(`${imported} article(s) importé(s); ${photosImported} photo(s) séparée(s) convertie(s).`,'success');
+  }
+  function categoriesUpdate() { const values=[...new Set([...categoriesFallback,...items.map(i=>i.category).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,'fr')); $('#categories').replaceChildren(...values.map(value=>{const option=document.createElement('option');option.value=value;return option;})); }
+  function openItemDialog(item=null) {
+    const form=$('#itemForm'); form.reset(); $('#dialogTitle').textContent=item?'Modifier un article':'Ajouter un article';
+    if(item) for(const key of ['name','category','quantity','storage','comment']) form.elements[key].value=item[key]??'';
+    $('#itemDialog').showModal();
+    form.onsubmit=async event=>{ event.preventDefault(); const data=new FormData(form); const record=normalizedItem({...(item||{}),name:data.get('name').trim(),category:data.get('category').trim(),quantity:data.get('quantity'),storage:data.get('storage').trim(),comment:data.get('comment').trim()}); await persistItem(record); $('#itemDialog').close(); };
+  }
+  $('#add').addEventListener('click',()=>openItemDialog());
+  $('#search').addEventListener('input',event=>{query=event.target.value.toLocaleLowerCase('fr'); render();});
+  $('#saveTarget').addEventListener('click',chooseSaveTarget);
+  $('#backup').addEventListener('click',downloadBackup);
+  $('#csv').addEventListener('click',downloadCsv);
+  $('#print').addEventListener('click',()=>window.print());
+  $('#import').addEventListener('click',()=>$('#importFile').click());
+  $('#importFile').addEventListener('change',async event=>{const file=event.target.files[0]; if(!file)return; try{await importJson(file);}catch(error){status(`Import impossible : ${error.message}`,'error');} finally{event.target.value='';}});
+  $('#photoFile').addEventListener('change',async event=>{const file=event.target.files[0]; const item=items.find(value=>value.id===pendingPhotoItemId); if(!file||!item)return; try{await storePhoto(item,file);}catch(error){status(`Photo non enregistrée : ${error.message}`,'error');}finally{event.target.value='';}});
+  document.querySelectorAll('[data-sort]').forEach(button=>button.addEventListener('click',()=>{const key=button.dataset.sort; sort.direction=sort.key===key?-sort.direction:1;sort.key=key;render();}));
+  window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+  async function initialize() {
+    try {
+      db=await openDatabase();
+      const setting=await request(db.transaction('settings','readonly').objectStore('settings').get('saveHandle'));
+      if(setting?.value) saveHandle=setting.value;
+      await loadItems(); categoriesUpdate();
+      status('Base locale prête. Les données sont enregistrées dans le navigateur.','success');
+    } catch(error) { status(`Impossible d’ouvrir le stockage local : ${error.message}`,'error'); }
+  }
+  initialize();
+})();
+</script>
+</body>
+</html>
